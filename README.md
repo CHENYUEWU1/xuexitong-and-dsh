@@ -1,0 +1,226 @@
+# 学习通接DSH（xuexitong-dsh）
+
+> 关键词：学习通自动答题、超星章节测验、学习通测一测、学习通刷题、Chaoxing quiz automation、Xuexitong automation  
+> 作者 GitHub：[@CHENYUEWU1](https://github.com/CHENYUEWU1) · 仓库：[github.com/CHENYUEWU1/xuexitong-and-dsh](https://github.com/CHENYUEWU1/xuexitong-and-dsh)
+
+只处理**章节测验 / 测一测 / 章节测试**，不刷视频。  
+自动读题、自动点选、自动填填空/简答、自动提交，并把每份结果写到 `done-log.jsonl`。
+
+## 主要功能
+
+- 自动读取当前登录账号的课程卡 -> `courses.json`
+- 自动扫描所有章节测验 -> `quiz-catalog.json`
+- **字体加密解密**：抓取页面字体 -> 字形匹配 -> 读出真实题目
+- **真实鼠标轨迹点击** + 点后校验，避免“点了没选上”
+- **后台窗口也能工作**：开启 CDP focus emulation，切到别的窗口不会卡住
+- **多窗口隔离**：不同账号/窗口用不同目录和端口，互不覆盖
+- **重做待批阅测验**：自动点“修改答案”，不会把已选答案重复点掉
+- **AI 多票作答**：DeepSeek 选择题多票；填空/简答单独文本模型
+- **数学题**：图片里的 LaTeX -> 本地 SymPy 求导/积分验算
+- 可复现的日志和成绩记录，方便排查问题
+
+## 准备工作
+
+- Windows 10/11
+- Node.js **22 或以上**
+- Python 3.10+
+- Edge 或 Chrome
+- DeepSeek API Key（自己的 key，仓库不提供）
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+`.env` 最少填这一行：
+
+```dotenv
+DEEPSEEK_API_KEY=sk-你的key
+```
+
+首次使用生成字形缓存：
+
+```bash
+python build-fast-ref.py
+```
+
+> 该脚本使用 Windows 系统字体。macOS/Linux 需要修改 `build-fast-ref.py` 里的 `FONTS` 路径。
+
+## 五分钟开始
+
+### 1. 启动一个可调试的浏览器窗口
+
+Windows Edge 示例：
+
+```text
+"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" ^
+  --remote-debugging-port=9333 ^
+  --remote-allow-origins=* ^
+  --user-data-dir="D:\cx-profile" ^
+  "https://i.chaoxing.com/"
+```
+
+在打开的窗口里**手动登录学习通**。脚本不保存账号、密码、Cookie。
+
+### 2. 读取课程（登录后执行）
+
+```bash
+node fetch-courses.mjs
+```
+
+看到类似输出即可：
+
+```text
+已写入 courses.json，共 18 门课程
+  [0] 计算机网络技术
+  [1] 高等数学
+```
+
+### 3. 扫描未完成测验
+
+```bash
+node scan2.mjs
+```
+
+会生成 `quiz-catalog.json`，并打印每门课有哪些测验、状态是什么。
+
+### 4. 开始自动答题
+
+PowerShell：
+
+```powershell
+$env:WRONG_RATIO = "0.08"
+node auto-all.mjs
+```
+
+cmd：
+
+```bat
+set WRONG_RATIO=0.08
+node auto-all.mjs
+```
+
+`WRONG_RATIO=0.08` 表示故意错约 8%，整体正确率控制在 90% 左右。  
+不想故意错题就把这个变量删掉或设为 `0`。
+
+如果想只做指定章节：
+
+```bash
+node run-list.mjs '["章节ID1","章节ID2"]'
+```
+
+## 重做待批阅测验
+
+有些测验提交后会显示“待批阅”，结果页有“修改答案”：
+
+```powershell
+$env:CX_REDO = "1"
+$env:WRONG_RATIO = "0.08"
+node run-list.mjs '["章节ID1"]'
+```
+
+`CX_REDO=1` 只会点页面上的“修改答案”。如果结果页没有这个入口（例如已经完整批阅且没有“重做”按钮），脚本不会强行重做。
+
+## 数学题
+
+- **公式判断题**：题目图片的 `data` 属性里有 LaTeX 时，`math-answer.py` 会用 SymPy 求导/积分验算，并检查常见条件。
+- **纯图片选择题**：如果图片只有 `src`、没有可读的 LaTeX，通用模型看不到图；可用视觉/人工确认后写入 `manual-answers.json`：
+
+```json
+{
+  "章节ID": {
+    "1": "D",
+    "2": "A",
+    "3": "BC"
+  }
+}
+```
+
+格式可参考 `manual-answers.example.json`。`manual-answers.json` 已被 `.gitignore` 忽略。
+
+## 多账号 / 多窗口（重要）
+
+**每个账号或每个窗口用一份独立目录、独立端口。**
+
+例如：
+
+```text
+cx-answer-window1/   -> CX_CDP_PORT=9333
+cx-answer-window2/   -> CX_CDP_PORT=9334
+```
+
+启动第二个窗口时改端口：
+
+```text
+msedge.exe --remote-debugging-port=9334 --user-data-dir="D:\cx-profile-2" ...
+```
+
+第二个目录里的 `.env`：
+
+```dotenv
+CX_CDP_PORT=9334
+```
+
+不要多个窗口共用同一个脚本目录，否则 `done-log.jsonl`、`quiz-decoded.json`、`courses.json` 会互相覆盖。
+
+## 怎么看运行是否正常
+
+正常情况下日志会出现：
+
+```text
+quizzes: 27
+verified 27 questions
+clicked submit
+confirmed dialog frame 0
+=> score=90
+```
+
+- `score=null`：测验里有简答/填空，进入“待批阅”，不是失败
+- `ERROR VERIFY_FAIL`：有一道题选项结构异常，脚本不会强行提交
+- `ERROR ANTISPIDER_OR_LOGIN`：登录失效或出验证码，需要人工处理
+
+## 常见问题
+
+**浏览器打不开或脚本说找不到页面**  
+确认浏览器带 `--remote-debugging-port=9333` 启动，且已在窗口里登录 `i.chaoxing.com`。
+
+**运行提示没有 `fast-ref` 缓存**  
+先执行 `python build-fast-ref.py`。
+
+**后台窗口不动 / 切到别的窗口就停**  
+仓库已经给每个浏览器连接启用了 `Emulation.setFocusEmulationEnabled`，修改 `lib/browser.mjs` 时不要删掉这一行。
+
+**做一半网页刷新了，答案没了**  
+通常是还没提交就被重新开始。不要在一份测验答题过程中重启脚本；确认日志出现 `verified` 和 `clicked submit`，或进入结果页“待批阅”后再切换。多窗口时请各自使用独立目录，等待一份完成再做下一份。
+
+**填空题判错**  
+填空通常按关键词严格判分，答案尽量短，只写术语本身。
+
+**简答题显示 0 分**  
+简答题要老师批阅，系统会先显示待批阅或 0 分，不是脚本没提交。
+
+**纯图片数学题不会做**  
+把视觉确认后的答案写进 `manual-answers.json`，或在后续提问里手动补充。
+
+**脚本报 `VERIFY_FAIL`**  
+说明页面选项缺失/合并/结构异常，不要强行提交；可以跳过该章节或人工做题。
+
+**某门课提示 `COURSE_SKIP`**
+常见原因是该课程要求先在手机 App 完成人脸信息采集，网页端无法进入。脚本会跳过该课程并继续其它课程；人脸/验证码环节需要人工处理。
+
+## 隐私
+
+本仓库不包含，也不应提交：
+
+- DeepSeek API Key 或其它凭证
+- 学习通账号、密码、Cookie
+- `courses.json`、`quiz-catalog.json`、`done-log.jsonl`
+- `manual-answers.json`（个人做题记录）
+- `*.log`、截图、`quiz-decoded.json`、`quiz-raw.json`
+- 字体缓存 `fast-ref/`、`font-*.ttf`、`font-map-*.json`
+
+这些路径都已写入 `.gitignore`。分享给他人前，请不要手动把自己的 `.env` 或日志打包进去。
+
+## License
+
+MIT

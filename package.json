@@ -1,0 +1,31 @@
+{
+  "name": "xuexitong-dsh",
+  "version": "2.1.0",
+  "description": "学习通章节测验/测一测自动答题（CDP + 字体解密 + DeepSeek + SymPy），不刷视频",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "fetch-courses": "node fetch-courses.mjs",
+    "scan": "node scan2.mjs",
+    "solve": "node auto-all.mjs",
+    "prepare-font": "python build-fast-ref.py"
+  },
+  "keywords": [
+    "chaoxing",
+    "xuexitong",
+    "automation",
+    "cdp",
+    "quiz"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CHENYUEWU1/xuexitong-and-dsh.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CHENYUEWU1/xuexitong-and-dsh/issues"
+  },
+  "homepage": "https://github.com/CHENYUEWU1/xuexitong-and-dsh#readme"
+}

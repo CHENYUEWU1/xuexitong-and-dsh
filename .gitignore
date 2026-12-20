@@ -1,0 +1,35 @@
+.env
+node_modules/
+*.log
+*.jpg
+*.jpeg
+*.png
+live.jpg
+live.png
+w*.jpg
+p*.png
+page-*.png
+
+# 运行数据 / 个人课程与成绩，不能提交
+courses.json
+quiz-catalog.json
+done-log.jsonl
+quiz-raw.json
+quiz-decoded.json
+math-input.json
+math-output.json
+manual-answers.json
+answers.json
+blank-answers.json
+
+# 自动生成的字形文件与缓存
+font-*.ttf
+font-*.b64
+font-map-*.json
+fast-ref/
+
+# Python / 编辑器
+__pycache__/
+*.pyc
+.vscode/
+.idea/

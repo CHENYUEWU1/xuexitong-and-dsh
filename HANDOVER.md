@@ -1,0 +1,98 @@
+# 交接文档（给下一个 AI / 维护者）
+
+## 1. 目录与入口
+
+```text
+fetch-courses.mjs   登录后读取课程卡片 -> courses.json
+scan2.mjs           遍历课程统计页 -> quiz-catalog.json
+auto-all.mjs        按目录顺序处理所有未完成测验
+run-list.mjs        按指定 chapterId 列表处理
+quiz-one.mjs        单份测验全流程：打开 -> 关闭 -> 作业 -> 校验 -> 提交
+lib/browser.mjs     CDP 连接 + humanClick 拟人鼠标轨迹
+lib/frames.mjs      frame 树遍历与跨域执行
+lib/ai.mjs          DeepSeek 多票单选题/固定答案 + 本地题库
+lib/textai.mjs      填空/简答文本模型
+grab-font.mjs       提取题目字体 base64 与原始文本
+match-fast.py       用 fast-ref 缓存做字形匹配
+build-fast-ref.py   生成 fast-ref/ 缓存（首次运行一次）
+read-quiz.mjs       读题并解密 -> quiz-decoded.json
+decode.mjs          用 font-map-v3.json 解码
+math-answer.py      数学公式 LaTeX -> SymPy 判定
+```
+
+## 2. 数据文件（不提交）
+
+- `courses.json`：当前账号的课程与 cpi；**账号私有**
+- `quiz-catalog.json`：统计页抓到的测验名称、状态、chapterId
+- `done-log.jsonl`：每份测验的成绩或错误；`auto-all` 用它跳过已完成
+- `manual-answers.json`：可选的章节级人工答案覆盖
+- `fast-ref/`：字形匹配缓存（体积大）
+
+不同账号/不同窗口必须隔离工作目录与端口；不要把同一份脚本目录同时用于两个浏览器窗口，否则 `done-log.jsonl`、`quiz-decoded.json` 会互相覆盖。
+
+## 3. 一份测验的流程（quiz-one.mjs）
+
+1. 导航到 studentstudy 章节页，等待 frame 树
+2. 在顶部 `.prev_ul li` 里找「测一测 / 测验 / 测试 / 习题」等 tab（有些课把测验放在「习题及解析」）
+3. 点击 tab，找到 `/doHomeWorkNew/` 或结果页 frame
+4. 如果结果页显示「待批阅」且有「修改答案」：
+   - `CX_REDO=1` 时真实点击「修改答案」，等出现「待完成」
+   - 否则视为已完成并跳过
+5. `grab-font` → `match-fast` → `read-quiz`（没有嵌入字体的页面会走 raw text 兜底）
+6. 读 `quiz-decoded.json`；数学图片公式交给 `math-answer.py`；人工覆盖优先
+7. AI 作答；`WRONG_RATIO` 控制故意错题比例；`N<=3` 不故意错
+8. 真实鼠标点击选项；重做场景先读当前已选状态，只补点缺失项，避免把已选答案点掉
+9. 校验已选；提交；在顶层 frame 确认「确认提交」；等分数/待批阅
+
+## 4. 已踩过的坑（不要重复调试）
+
+### 字体加密
+题目用 `font-cxsecret` 随机映射；必须用 `grab-font.mjs` 抓 base64 字体，再用 `match-fast.py` 做字形比对。
+部分页面没有嵌入字体（`grab-font` 报没提取到字体），此时不要报错退出，继续 `read-quiz` 的 raw text 兜底即可。
+
+### 入口 tab
+不同课程名称不一样：`1教学导学/2测试`、`3测一测`、`5习题及解析` 都可能是入口。
+只从 `.prev_ul li` 选；不要退回到全页 `li`，否则会误点目录里的「单元测试」跳到别的章节。
+
+### 修改答案
+待批阅测验的结果页有「修改答案」。点击后同一 iframe 会变成「待完成」。
+重做时页面会保留上次答案；点击循环必须先读 `readState()`：
+- 多选只取消多余项、补点缺失项
+- 已选中的选项不要重复点（会被 toggle 掉）
+- 单选题只点目标选项
+
+### 多空 UEditor
+多空填空题的编辑器初始 `.textDIV` 是 `display:none`，直接找 iframe 会没有坐标。
+先点该空对应的 `.blankItemInp` 占位区，再点显示的 iframe，Ctrl+A → Delete → `Input.insertText`。
+
+### 数学题
+- 图片 `img.ant-latex-moudle` / `img[data]` 的 data 是 URL 编码的 JSON 字符串，解码后是 LaTeX
+- `math-answer.py` 用 SymPy 验算；常见坑：`sec^{2}` 缺反斜杠、`ln a` 无空格、条件 `(a>0,a≠1)` 等
+- 纯图片题干（只有 src、没有 data）无法文本化：用视觉读题后写 `manual-answers.json`
+- 已判分且没有「重做」按钮的测验无法重做
+
+### 后台窗口
+Chromium 在窗口失去焦点时可能不投递 CDP 鼠标事件，表现为切到另一个窗口后脚本“卡住”。
+`lib/browser.mjs` 的 `attachTo()` 已对每个 page 调用 `Emulation.setFocusEmulationEnabled`，因此后台窗口也能继续点击/输入；不要删掉这段。
+
+### 人脸采集课程
+有些课程统计页的“查看”会打开 `stucoursemiddle`，页面提示“人脸信息采集”，不会出现 `studentstudy`。`auto-all.mjs` 现在会捕获这种情况、打印 `COURSE_SKIP` 并继续下一门课；不要尝试绕过人脸/验证码。
+
+### 其它
+- 提交确认弹窗在顶层 frame，不在测验 iframe
+- 少对一题可能 0 分（小测按题计分），目标正确率用 `WRONG_RATIO=0.08` 左右
+- 遇到验证码/登录页要停止，不要硬刷
+- 不要频繁 reload，容易触发反爬
+
+## 5. 常用运行参数
+
+```bash
+CX_CDP_PORT=9333
+WRONG_RATIO=0.08
+CX_REDO=1
+CX_AI_MODEL=deepseek-chat
+```
+
+## 6. 隐私
+
+提交前确认不包含 `.env`、`courses.json`、`quiz-catalog.json`、`done-log.jsonl`、`manual-answers.json`、截图、日志、字体缓存或任何账号信息。
