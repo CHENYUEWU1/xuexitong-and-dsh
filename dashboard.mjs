@@ -20,9 +20,11 @@ const CONFIG_KEYS = {
   CX_CDP_PORT: v => v === "" || (Number.isInteger(Number(v)) && Number(v) > 1024 && Number(v) < 65536),
   CX_REDO: v => /^[01]$/.test(v),
   CX_API: v => v === "" || /^https?:\/\/.+/.test(v),
+  CX_BROWSER_PATH: v => v === "" || /^[^\r\n"']{1,260}$/.test(v),
+  CX_PROFILE_DIR: v => v === "" || /^[^\r\n"']{1,260}$/.test(v),
   DEEPSEEK_API_KEY: v => v === "" || /^sk-[A-Za-z0-9_-]{10,}$/.test(v),
 };
-const PUBLIC_CONFIG_KEYS = ["CX_AI_MODEL", "WRONG_RATIO", "CX_AI_VOTES", "CX_CDP_PORT", "CX_REDO", "CX_API"];
+const PUBLIC_CONFIG_KEYS = ["CX_AI_MODEL", "WRONG_RATIO", "CX_AI_VOTES", "CX_CDP_PORT", "CX_REDO", "CX_API", "CX_BROWSER_PATH", "CX_PROFILE_DIR"];
 
 function readEnvFile() {
   const o = {};
@@ -88,6 +90,7 @@ function sumUsage() {
 // ------ 运行控制 ------
 let child = null;
 let runInfo = null;
+let lastHint = "";
 function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 function readRunInfo() {
   try { const j = JSON.parse(readFileSync(path.join(HERE, "dash-run.json"), "utf8")); if (j && j.pid && alive(j.pid) && j.exitCode == null) return j; return null; } catch { return null; }
@@ -120,7 +123,17 @@ function startRun(mode) {
   child = c;
   runInfo = { pid: c.pid, mode, startedAt: new Date().toISOString(), log: path.basename(logAbs), exitCode: null };
   writeFileSync(path.join(HERE, "dash-run.json"), JSON.stringify(runInfo, null, 1));
-  c.on("exit", (code, signal) => { runInfo.exitCode = code ?? (signal ? -1 : 0); runInfo.endedAt = new Date().toISOString(); try { writeFileSync(path.join(HERE, "dash-run.json"), JSON.stringify(runInfo, null, 1)); } catch {} child = null; });
+  c.on("exit", (code, signal) => {
+    runInfo.exitCode = code ?? (signal ? -1 : 0); runInfo.endedAt = new Date().toISOString();
+    try {
+      const t = existsSync(logAbs) ? readFileSync(logAbs, "utf8").slice(-4000) : "";
+      if (/BROWSER_NOT_RUNNING/i.test(t)) lastHint = "上次运行：浏览器调试端口未就绪。点「打开浏览器 / 登录」后再试";
+      else if (/LOGIN_EXPIRED|ANTISPIDER|NO_CHAOXING_COOKIES|长时间没有操作|请先登录|用户登录/i.test(t)) lastHint = "上次运行：学习通登录已过期。请在浏览器窗口重新登录学习通，再点一次任务";
+      else lastHint = "";
+    } catch {}
+    try { writeFileSync(path.join(HERE, "dash-run.json"), JSON.stringify(runInfo, null, 1)); } catch {}
+    child = null;
+  });
   return { ok: true, run: runInfo };
 }
 function stopRun() {
@@ -132,7 +145,86 @@ function stopRun() {
   return { ok: true };
 }
 
-function state() {
+// ------ 浏览器（CDP）管理：自动启动 Edge/Chrome 并打开学习通 ------
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function cdpPort() { return Number(readEnvFile().CX_CDP_PORT || 9333); }
+function browserExe() {
+  const env = readEnvFile();
+  if (env.CX_BROWSER_PATH && existsSync(env.CX_BROWSER_PATH)) return env.CX_BROWSER_PATH;
+  const cands = process.platform === "win32" ? [
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  ] : ["/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
+  for (const p of cands) if (existsSync(p)) return p;
+  return "";
+}
+function profileDir() {
+  const env = readEnvFile();
+  if (env.CX_PROFILE_DIR) return env.CX_PROFILE_DIR;
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  return path.join(home, "AppData", "Local", "dsh-computer-use-win", "agent-browser", "kept-edge");
+}
+async function browserState() {
+  const port = cdpPort();
+  let alive = false, pages = [], version = "";
+  try {
+    const r = await fetch("http://127.0.0.1:" + port + "/json/version", { signal: AbortSignal.timeout(1200) });
+    if (r.ok) { alive = true; version = (await r.json()).Browser || ""; }
+  } catch {}
+  if (alive) {
+    try { pages = (await (await fetch("http://127.0.0.1:" + port + "/json/list", { signal: AbortSignal.timeout(1500) })).json()).filter(p => p.type === "page"); } catch {}
+  }
+  const cxPages = pages.filter(p => /chaoxing\.com/.test(p.url || ""));
+  const loginPage = cxPages.some(p => /passport\d*\.chaoxing\.com/i.test(p.url || "") || /用户登录|请登录/.test(p.title || ""));
+  // 已登录 = 有学习通页面、不是登录页、不是还在跳转中的空标题 i.chaoxing.com 根页
+  const loaded = cxPages.filter(p => !/passport\d*\.chaoxing\.com/i.test(p.url || "")
+    && !/用户登录|请登录/.test(p.title || "")
+    && (p.title || "").trim().length > 0
+    && !/^https?:\/\/i\.chaoxing\.com\/?(?:[?#].*)?$/.test(p.url || ""));
+  const loggedIn = alive && loaded.length > 0 && !loginPage;
+  return { alive, port, version, loggedIn, loginPage, pages: pages.map(p => ({ title: (p.title || "").slice(0, 60), url: (p.url || "").slice(0, 130) })) };
+}
+async function waitLoggedIn(timeoutMs) {
+  const t0 = Date.now();
+  let last = "", stable = 0;
+  let s = await browserState();
+  while (Date.now() - t0 < timeoutMs) {
+    await sleep(400);
+    s = await browserState();
+    const p = s.pages.find(x => /chaoxing/.test(x.url || "")) || {};
+    const sig = (s.loggedIn && !s.loginPage) ? (p.url + "|" + p.title) : "";
+    if (sig && sig === last) { stable++; if (stable >= 2) return s; } else { stable = 0; last = sig; }
+  }
+  return await browserState();
+}
+async function openBrowser() {
+  const port = cdpPort();
+  let st = await browserState();
+  if (st.alive) {
+    if (!st.pages.some(p => /chaoxing\.com/.test(p.url || ""))) {
+      try { await fetch("http://127.0.0.1:" + port + "/json/new?" + encodeURIComponent("https://i.chaoxing.com/"), { method: "PUT", signal: AbortSignal.timeout(3000) }); } catch {}
+      await sleep(1500);
+      st = await browserState();
+    }
+    return { ok: true, already: true, ...st };
+  }
+  const exe = browserExe();
+  if (!exe) return { ok: false, error: "未找到 Edge/Chrome，请安装或在设置里填浏览器路径 CX_BROWSER_PATH" };
+  const prof = profileDir();
+  try { mkdirSync(prof, { recursive: true }); } catch {}
+  const args = ["--user-data-dir=" + prof, "--remote-debugging-port=" + port, "--remote-allow-origins=*", "--start-maximized", "https://i.chaoxing.com/"];
+  try { const c = spawn(exe, args, { detached: true, stdio: "ignore" }); c.unref(); } catch (e) { return { ok: false, error: "启动失败: " + e.message }; }
+  for (let i = 0; i < 30; i++) {
+    await sleep(500);
+    st = await browserState();
+    if (st.alive) return { ok: true, ...st };
+  }
+  return { ok: false, error: "浏览器启动超时（CDP 端口 " + port + " 未就绪）" };
+}
+
+async function state() {
   const env = readEnvFile();
   const records = parseJsonl(path.join(HERE, "done-log.jsonl"));
   const issues = parseJsonl(path.join(HERE, "issues.jsonl"));
@@ -150,6 +242,7 @@ function state() {
     running: runningInfo(), courses,
     records: { total: records.length, last: records.slice(-5) },
     issues: issues.length, usage: sumUsage(),
+    browser: await browserState(), lastHint,
   };
 }
 
@@ -205,6 +298,7 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
   <h1>📚 学习通答题控制台</h1>
   <span id="pill" class="pill idle">加载中…</span>
   <span id="badge" class="pill">模型 —</span>
+  <span id="browserBadge" class="pill">浏览器 —</span>
   <span id="bal" class="pill">余额 —</span>
   <span class="muted" style="margin-left:auto;font-size:12px" id="clock"></span>
 </header>
@@ -225,8 +319,10 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
     <button class="btn" data-mode="auto-all">只做题 (auto-all)</button>
     <button class="btn" data-mode="fetch">读取课程 (fetch)</button>
     <button class="btn danger" id="stopBtn">停止当前任务</button>
+    <button class="btn" id="openBrowserBtn">打开浏览器 / 登录</button>
   </div>
-  <div class="hint" style="margin-bottom:10px">「一键刷题」= 读取课程 → 重新扫描 → 全部未完成题目自动作答。「只做题」使用当前 quiz-catalog.json。视频从不处理。</div>
+  <div class="hint" style="margin-bottom:10px">「一键刷题」= 读取课程 → 重新扫描 → 全部未完成题目自动作答。「只做题」使用当前 quiz-catalog.json。视频从不处理。<br>浏览器没开时点任一任务会自动启动 Edge（独立配置目录 + 调试端口）并打开学习通；若页面是登录页，请手动登录（不保存密码），登录后再点一次按钮。登录状态会保存在浏览器配置目录里。</div>
+  <div id="hintBanner" class="hint" style="display:none;margin-bottom:10px;color:var(--warn);font-size:13px"></div>
   <div class="panel">
     <div class="panel-head">当前 / 最近运行日志 <select id="runFileSel"></select><button class="btn" id="refreshLog">刷新</button><span id="runFileMeta" class="muted"></span></div>
     <pre class="log" id="runLog">（暂无运行日志）</pre>
@@ -262,6 +358,8 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
     <div class="form-row"><label>浏览器调试端口 CX_CDP_PORT</label><input id="cfg_port" placeholder="9333"></div>
     <div class="form-row"><label>允许重做 CX_REDO</label><select id="cfg_redo"><option value="0">0（默认）</option><option value="1">1（点击「修改答案」）</option></select></div>
     <div class="form-row"><label>本地题库 CX_API</label><input id="cfg_api" placeholder="可留空，如 http://127.0.0.1:8001/api/search"></div>
+    <div class="form-row"><label>浏览器路径 CX_BROWSER_PATH（可选）</label><input id="cfg_browser" placeholder="留空=自动查找 Edge / Chrome"></div>
+    <div class="form-row"><label>浏览器配置目录 CX_PROFILE_DIR（可选）</label><input id="cfg_profile" placeholder="留空=…\\agent-browser\\kept-edge（登录状态保存在这里）"></div>
     <div class="form-row"><label>DeepSeek API Key</label><input id="cfg_key" type="password" placeholder="留空=不修改；当前：{KEYHINT}"></div>
     <div class="actions" style="margin-top:10px"><button class="btn primary" id="saveCfg">保存设置</button><button class="btn" id="reloadCfg">重新载入</button></div>
     <div class="hint">保存会先备份 .env 为 .env.bak。控制台默认只监听 127.0.0.1；要局域网访问可设环境变量 DASH_HOST=0.0.0.0（注意别暴露到公网）。</div>
@@ -273,7 +371,7 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
 var state = null, cfgLoaded = false;
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
-function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("show"); setTimeout(function(){ t.classList.remove("show"); }, 2200); }
+function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("show"); setTimeout(function(){ t.classList.remove("show"); }, 5000); }
 function fmtTime(s){ if(!s) return ""; var d=new Date(s); return isNaN(d)?"":d.toLocaleString("zh-CN",{hour12:false}); }
 function api(path, opts){ return fetch(path, opts).then(function(r){ return r.json(); }); }
 document.querySelectorAll("nav button").forEach(function(b){ b.onclick=function(){
@@ -293,10 +391,15 @@ function loadState(){
     $("pill").className = "pill " + (s.running ? "run" : "idle");
     $("badge").textContent = "模型 " + (s.config.CX_AI_MODEL || "deepseek-flash");
     $("clock").textContent = fmtTime(s.now);
+    var br = s.browser || {};
+    $("browserBadge").textContent = br.alive ? (br.loggedIn ? "浏览器 · 已登录" : "浏览器 · 待登录") : "浏览器 · 未启动";
+    $("browserBadge").className = "pill " + (br.alive && br.loggedIn ? "run" : "");
+    var hb = $("hintBanner"); if (hb) { if (s.lastHint) { hb.style.display = "block"; hb.textContent = "⚠ " + s.lastHint; } else hb.style.display = "none"; }
     var catTot=0, catDone=0, catTodo=0;
     s.courses.forEach(function(c){ catTot+=c.total; catDone+=c.done; catTodo+=c.todo; });
     var cards = [
       ["状态", s.running ? "运行中" : "空闲"],
+      ["浏览器", br.alive ? (br.loggedIn ? "已登录" : "待登录") : "未启动"],
       ["课程数(当前目录)", s.courses.length],
       ["测验总数", catTot], ["已完成", catDone], ["待完成", catTodo],
       ["运行记录", s.records.total], ["报错记录", s.issues],
@@ -320,6 +423,8 @@ function fillSettings(force){
   $("cfg_port").value = c.CX_CDP_PORT || "9333";
   $("cfg_redo").value = c.CX_REDO === "1" ? "1" : "0";
   $("cfg_api").value = c.CX_API || "";
+  $("cfg_browser").value = c.CX_BROWSER_PATH || "";
+  $("cfg_profile").value = c.CX_PROFILE_DIR || "";
   $("cfg_key").value = "";
   $("cfg_key").placeholder = state.keyConfigured ? ("已配置（"+state.keyMask+"），留空=不修改") : "未配置，填写 sk-…";
   cfgLoaded = true;
@@ -328,7 +433,7 @@ $("cfg_model").onchange = function(){ $("cfg_model_custom").style.display = this
 $("reloadCfg").onclick = function(){ loadState(); fillSettings(true); toast("已重新载入"); };
 $("saveCfg").onclick = function(){
   var model = $("cfg_model").value === "__custom" ? $("cfg_model_custom").value.trim() : $("cfg_model").value;
-  var body = { CX_AI_MODEL: model, WRONG_RATIO: $("cfg_wrong").value.trim(), CX_AI_VOTES: $("cfg_votes").value.trim(), CX_CDP_PORT: $("cfg_port").value.trim(), CX_REDO: $("cfg_redo").value, CX_API: $("cfg_api").value.trim() };
+  var body = { CX_AI_MODEL: model, WRONG_RATIO: $("cfg_wrong").value.trim(), CX_AI_VOTES: $("cfg_votes").value.trim(), CX_CDP_PORT: $("cfg_port").value.trim(), CX_REDO: $("cfg_redo").value, CX_API: $("cfg_api").value.trim(), CX_BROWSER_PATH: $("cfg_browser").value.trim(), CX_PROFILE_DIR: $("cfg_profile").value.trim() };
   var k = $("cfg_key").value.trim(); if(k) body.DEEPSEEK_API_KEY = k;
   api("/api/config", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) }).then(function(r){
     if(r.ok){ toast("设置已保存（下次启动生效）"); loadState(); }
@@ -344,6 +449,7 @@ document.querySelectorAll("[data-mode]").forEach(function(b){ b.onclick = functi
 }; });
 $("stopBtn").onclick = function(){ if(!confirm("确定停止当前任务？"))
 return; api("/api/stop", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}).then(function(r){ toast(r.ok?"已停止":(r.error||"失败")); loadState(); }); };
+$("openBrowserBtn").onclick = function(){ toast("正在打开浏览器…"); api("/api/browser/open", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}).then(function(r){ if(r.ok) toast(r.loggedIn ? "浏览器已打开（已登录）" : "浏览器已打开，请在该窗口登录学习通"); else toast(r.error || "打开失败"); loadState(); }); };
 
 function loadRunLog(){
   api("/api/runs").then(function(r){
@@ -439,7 +545,9 @@ const server = createServer(async (req, res) => {
       res.end(HTML.replace("{KEYHINT}", maskKey(readEnvFile().DEEPSEEK_API_KEY || "") || "未配置"));
       return;
     }
-    if (req.method === "GET" && u.pathname === "/api/state") return json(res, 200, state());
+    if (req.method === "GET" && u.pathname === "/api/state") return json(res, 200, await state());
+    if (req.method === "GET" && u.pathname === "/api/browser") return json(res, 200, await browserState());
+    if (req.method === "POST" && u.pathname === "/api/browser/open") return json(res, 200, await openBrowser());
     if (req.method === "GET" && u.pathname === "/api/cost") return json(res, 200, { usage: sumUsage(), rate: USD_CNY });
     if (req.method === "GET" && u.pathname === "/api/balance") {
       const key = readEnvFile().DEEPSEEK_API_KEY;
@@ -504,7 +612,27 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && u.pathname === "/api/run") {
       const body = await readBody(req);
-      return json(res, 200, startRun(String(body.mode || "")));
+      const mode = String(body.mode || "");
+      if (!MODES[mode]) return json(res, 200, { ok: false, error: "未知模式" });
+      if (runningInfo()) return json(res, 200, { ok: false, error: "已有任务在运行，先停止或等它结束" });
+      let bs = await browserState();
+      let ready = bs.alive && bs.loggedIn && !bs.loginPage;
+      if (!bs.alive) {
+        // 没开调试浏览器：自动启动 Edge（独立配置目录）并打开学习通
+        const ob = await openBrowser();
+        if (!ob.ok) return json(res, 200, { ok: false, error: ob.error || "浏览器启动失败" });
+        // 等页面加载稳定（同一已登录页面连续保持 ~1.2s 才认为真的登录了，避开跳转登录页的瞬间）
+        bs = await waitLoggedIn(15000);
+        ready = bs.alive && bs.loggedIn && !bs.loginPage;
+      }
+      if (!ready) {
+        // 已启动但没登录：确保学习通页面在地址栏打开，让用户手动登录
+        if (bs.alive && !bs.pages.some(p => /chaoxing\.com/.test(p.url || ""))) {
+          try { await fetch("http://127.0.0.1:" + bs.port + "/json/new?" + encodeURIComponent("https://i.chaoxing.com/"), { method: "PUT", signal: AbortSignal.timeout(3000) }); } catch {}
+        }
+        return json(res, 200, { ok: false, needLogin: true, browser: bs, error: bs.alive ? "浏览器已打开但还没登录学习通：请在浏览器窗口里登录，然后再点一次按钮" : "浏览器未就绪，请重试" });
+      }
+      return json(res, 200, startRun(mode));
     }
     if (req.method === "POST" && u.pathname === "/api/stop") {
       return json(res, 200, stopRun());

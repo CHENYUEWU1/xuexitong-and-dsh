@@ -187,7 +187,8 @@ node run-list.mjs '["章节ID1"]'
 - **报错**：`issues.jsonl` 分组 + 最近报错（含阶段、章节、题名）
 - **设置**：模型、`WRONG_RATIO`、`CX_AI_VOTES`、`CX_CDP_PORT`、`CX_REDO`、`CX_API`、API Key → 写入 `.env`（下次启动生效，先备份为 `.env.bak`）
 
-控制台默认只监听 `127.0.0.1`，可用环境变量 `DASH_PORT` / `DASH_HOST` 修改。网页里启动的任务日志保存在 `runs/`，运行状态记录在 `dash-run.json`（都在 .gitignore 中）。
+- **浏览器管理**：页头显示浏览器/登录状态；点任一任务时若浏览器没开，会自动启动 Edge（独立配置目录 + 调试端口）并打开学习通；登录过期会提示在窗口里手动登录（不保存密码），登录后再点一次即可。也有独立的「打开浏览器 / 登录」按钮。
+- 控制台默认只监听 `127.0.0.1`，可用环境变量 `DASH_PORT` / `DASH_HOST` 修改。网页里启动的任务日志保存在 `runs/`，运行状态记录在 `dash-run.json`（都在 .gitignore 中）。
 
 ## 一键安装（Windows）
 

@@ -16,7 +16,12 @@ if (existsSync("done-log.jsonl")) {
 }
 // 手工补录已完成
 
-async function listPages() { return (await (await fetch(BASE + "/json/list")).json()).filter(p => p.type === "page"); }
+async function listPages() {
+  let j;
+  try { j = await (await fetch(BASE + "/json/list")).json(); }
+  catch { throw new Error("BROWSER_NOT_RUNNING: 浏览器调试端口 " + BASE + " 未就绪。请先在控制台点「打开浏览器 / 登录」，或运行 start-panel.bat 并登录学习通"); }
+  return j.filter(p => p.type === "page");
+}
 async function singlePageConn() {
   const ps = await listPages();
   if (!ps.length) throw new Error("NO_PAGE");

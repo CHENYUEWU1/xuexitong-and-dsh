@@ -2,7 +2,9 @@ import "./loadenv.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 const courses = JSON.parse(readFileSync("courses.json", "utf8"));
 const PORT = process.env.CX_CDP_PORT || 9333;
-const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+let list;
+try { list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); }
+catch { throw new Error(`BROWSER_NOT_RUNNING: 浏览器调试端口 ${PORT} 未就绪。请先在控制台点「打开浏览器 / 登录」，或运行 start-panel.bat 并登录学习通`); }
 const page = list.find(p => p.type === "page" && /chaoxing\.com/.test(p.url)) || list.find(p => p.type === "page");
 if (!page) throw new Error("no page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -15,7 +17,7 @@ const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id
 // 所以直接从 CDP 取浏览器 cookie，在 Node 侧调它自己的数据接口（pageSize 上限 50），翻完 totalPage 拿全。
 const { cookies } = await send("Network.getAllCookies");
 const cookieHeader = cookies.filter(c => /chaoxing\.com$/.test(c.domain.replace(/^\./, ""))).map(c => c.name + "=" + c.value).join("; ");
-if (!cookieHeader) throw new Error("NO_CHAOXING_COOKIES（请先在浏览器里登录学习通）");
+if (!cookieHeader) throw new Error("NO_CHAOXING_COOKIES: 浏览器里还没有学习通登录态。请在控制台点「打开浏览器 / 登录」，登录学习通后再扫描");
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 const out = [];
@@ -32,7 +34,10 @@ for (const [idx, c] of courses.entries()) {
       const r = await fetch(api, { headers: { Cookie: cookieHeader, "User-Agent": UA, Accept: "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest", Referer: `https://stat2-ans.chaoxing.com/stat2/chapter-exam/s/index?${q}` } });
       const txt = await r.text();
       if (/passport2|用户登录|请登录/i.test(txt.slice(0, 400)) && !txt.trim().startsWith("{")) throw new Error("ANTISPIDER_OR_LOGIN（接口要求重新登录）");
-      let j; try { j = JSON.parse(txt); } catch { throw new Error("API 非 JSON: " + txt.slice(0, 80)); }
+      let j; try { j = JSON.parse(txt); } catch {
+        if (r.status === 403 || /长时间没有操作|没有此页面访问权限/.test(txt)) throw new Error("LOGIN_EXPIRED: 学习通登录已过期或需重新进入课程（HTTP " + r.status + "）。请在浏览器窗口重新登录学习通后再试");
+        throw new Error("API 非 JSON (HTTP " + r.status + "): " + txt.slice(0, 80));
+      }
       if (j.status === false || (j.msg && /登录|频繁/.test(j.msg))) throw new Error("FINISH_OR_LIMIT: " + String(j.msg || "").slice(0, 60));
       const d = j.data || {};
       const pi = d.pageInfo || {};
