@@ -561,6 +561,7 @@ function loadPicker(){
       var rows = (c.rows||[]).map(function(x){
         return '<label class="pickRow"><input type="checkbox" data-quiz="'+esc(x.chapterId)+'"'+(x.done?" disabled":"")+'> <span class="nm">'+esc(x.name)+'</span><span class="ch">'+esc(x.chapter||"")+'</span><span class="score '+(x.done?"good":"")+'">'+esc(x.done?"已完成":String(x.status||"").replace(/\s*分数.*/,""))+'</span></label>';
       }).join("");
+      if(!rows) rows = '<div class="muted" style="padding:8px 2px;font-size:12px">该课程统计页没有章节测验（0/0）；可能有视频 / 作业 / 考试，本工具只做章节测验。</div>';
       var done = (c.rows||[]).filter(function(x){ return x.done; }).length;
       return '<div class="pickCourse"><div class="pickHead"><label><input type="checkbox" data-course="'+esc(c.idx)+'"'+(done>=(c.rows||[]).length&&(c.rows||[]).length?" disabled":"")+'> '+esc(c.course)+'</label><span class="muted">'+done+'/'+(c.rows||[]).length+' 已完成</span></div><div class="pickRows">'+rows+'</div></div>';
     }).join("") || '<div class="muted">暂无 quiz-catalog.json：请先到控制台点「读取课程」→「重新扫描」</div>';
