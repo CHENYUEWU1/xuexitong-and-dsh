@@ -106,7 +106,7 @@ function runningInfo() {
   if (last === "run_start") return { pid: null, mode: "外部启动", startedAt: ev[ev.length - 1].t, log: null };
   return null;
 }
-function startRun(mode) {
+function startRun(mode, extraEnv = {}) {
   if (runningInfo()) return { error: "已有任务在运行，先停止或等它结束" };
   const script = MODES[mode];
   if (!script) return { error: "未知模式" };
@@ -116,7 +116,7 @@ function startRun(mode) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const logAbs = path.join(RUNS_DIR, "run-" + stamp + "-" + mode + ".log");
   const fd = openSync(logAbs, "a");
-  const env = { ...process.env, ...readEnvFile() };
+  const env = { ...process.env, ...readEnvFile(), ...extraEnv };
   if (!env.WRONG_RATIO) env.WRONG_RATIO = "0.08";
   const c = spawn(process.execPath, [file], { cwd: HERE, env, stdio: ["ignore", fd, fd], windowsHide: true });
   closeSync(fd);
@@ -292,6 +292,14 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
 .grp .h{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .filters{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .filters select,.filters input{background:#0e131c;border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:6px 9px}
+.pickCourse{border:1px solid var(--line);border-radius:10px;margin-bottom:12px;background:var(--panel);overflow:hidden}
+.pickHead{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel2);font-weight:600}
+.pickRows{max-height:320px;overflow:auto;padding:6px 12px 10px}
+.pickRow{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;border-bottom:1px dashed #232b3a;cursor:pointer}
+.pickRow:last-child{border-bottom:none}
+.pickRow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickRow input,.pickHead input{width:15px;height:15px;cursor:pointer}
+.pickRow .ch{color:var(--dim);font-size:12px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head>
 <body>
 <header>
@@ -304,6 +312,7 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
 </header>
 <nav>
   <button data-tab="ctrl" class="active">控制台</button>
+  <button data-tab="picker">选题刷题</button>
   <button data-tab="records">运行记录</button>
   <button data-tab="cost">成本统计</button>
   <button data-tab="logs">日志</button>
@@ -327,6 +336,23 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
     <div class="panel-head">当前 / 最近运行日志 <select id="runFileSel"></select><button class="btn" id="refreshLog">刷新</button><span id="runFileMeta" class="muted"></span></div>
     <pre class="log" id="runLog">（暂无运行日志）</pre>
   </div>
+</section>
+<section id="tab-picker" hidden>
+  <div class="actions">
+    <button class="btn primary" id="runSelCourses">只刷选中的课</button>
+    <button class="btn primary" id="runSelQuizzes">只刷选中的题</button>
+    <button class="btn primary" id="runSelBoth">一起刷（课+题）</button>
+    <button class="btn" id="selUndone">全选未完成</button>
+    <button class="btn" id="selNone">清空选择</button>
+    <button class="btn" id="reloadCatalog">刷新列表</button>
+    <span id="pickMeta" class="muted"></span>
+  </div>
+  <div class="hint" style="margin-bottom:10px">列表来自当前 quiz-catalog.json（先在「控制台」点「读取课程」→「重新扫描」可刷新）。<br>
+  · <b>刷选中的课</b>：勾选课程标题前的框 → 做整门课所有未完成题目。<br>
+  · <b>刷选中的题</b>：勾选具体题目（可多选）→ 只做这些章节测验。<br>
+  · <b>一起刷</b>：把勾选的课和勾选的题合并一起做。<br>
+  已完成/已提交的题目会自动跳过（多为灰色不可选）；同一章节下的多个测验按章节进入，脚本会依次做完该章未完成的。</div>
+  <div id="pickerList"></div>
 </section>
 <section id="tab-records" hidden>
   <div class="filters">
@@ -376,7 +402,8 @@ function fmtTime(s){ if(!s) return ""; var d=new Date(s); return isNaN(d)?"":d.t
 function api(path, opts){ return fetch(path, opts).then(function(r){ return r.json(); }); }
 document.querySelectorAll("nav button").forEach(function(b){ b.onclick=function(){
   document.querySelectorAll("nav button").forEach(function(x){ x.classList.remove("active"); }); b.classList.add("active");
-  ["ctrl","records","cost","logs","issues","settings"].forEach(function(t){ $("tab-"+t).hidden = (t!==b.dataset.tab); });
+  ["ctrl","picker","records","cost","logs","issues","settings"].forEach(function(t){ $("tab-"+t).hidden = (t!==b.dataset.tab); });
+  if(b.dataset.tab==="picker") loadPicker();
   if(b.dataset.tab==="records") loadRecords();
   if(b.dataset.tab==="cost") loadCost();
   if(b.dataset.tab==="logs") loadEvents();
@@ -525,6 +552,40 @@ function loadIssues(){
 }
 $("issRefresh").onclick = loadIssues;
 
+function loadPicker(){
+  api("/api/catalog").then(function(r){
+    var cs = r.courses || [];
+    $("pickerList").innerHTML = cs.map(function(c){
+      var rows = (c.rows||[]).map(function(x){
+        return '<label class="pickRow"><input type="checkbox" data-quiz="'+esc(x.chapterId)+'"'+(x.done?" disabled":"")+'> <span class="nm">'+esc(x.name)+'</span><span class="ch">'+esc(x.chapter||"")+'</span><span class="score '+(x.done?"good":"")+'">'+esc(x.done?"已完成":String(x.status||"").replace(/\s*分数.*/,""))+'</span></label>';
+      }).join("");
+      var done = (c.rows||[]).filter(function(x){ return x.done; }).length;
+      return '<div class="pickCourse"><div class="pickHead"><label><input type="checkbox" data-course="'+esc(c.idx)+'"'+(done>=(c.rows||[]).length&&(c.rows||[]).length?" disabled":"")+'> '+esc(c.course)+'</label><span class="muted">'+done+'/'+(c.rows||[]).length+' 已完成</span></div><div class="pickRows">'+rows+'</div></div>';
+    }).join("") || '<div class="muted">暂无 quiz-catalog.json：请先到控制台点「读取课程」→「重新扫描」</div>';
+    $("pickMeta").textContent = "共 " + cs.length + " 门课 / " + cs.reduce(function(a,c){ return a + (c.rows||[]).length; }, 0) + " 个测验";
+  }).catch(function(){ toast("读取课程列表失败"); });
+}
+function runSelected(scope){
+  var cs = [].slice.call(document.querySelectorAll('#pickerList input[data-course]:checked')).map(function(x){ return x.value; });
+  var qs = []; var seen = {};
+  [].slice.call(document.querySelectorAll('#pickerList input[data-quiz]:checked:not(:disabled)')).forEach(function(x){ if(!seen[x.value]){ seen[x.value]=1; qs.push(x.value); } });
+  if(scope==="courses" && !cs.length) return toast("请先勾选课程（课程标题前的框）");
+  if(scope==="quizzes" && !qs.length) return toast("请先勾选题目");
+  if(scope==="both" && !cs.length && !qs.length) return toast("请先勾选课程或题目");
+  var info = (scope==="courses" ? ("课程 "+cs.length+" 门") : scope==="quizzes" ? ("题目 "+qs.length+" 个") : ("课程 "+cs.length+" 门 + 题目 "+qs.length+" 个"));
+  if(!confirm("确定开始刷题吗？范围：" + info + "（未完成题目才做）")) return;
+  api("/api/run", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ mode:"auto-all", scope:scope, courses:cs, quizzes:qs }) }).then(function(r){
+    if(r.ok) { toast("已启动 pid "+r.run.pid); loadState(); setTimeout(loadRunLog, 900); }
+    else toast(r.error || "启动失败");
+  });
+}
+$("runSelCourses").onclick = function(){ runSelected("courses"); };
+$("runSelQuizzes").onclick = function(){ runSelected("quizzes"); };
+$("runSelBoth").onclick = function(){ runSelected("both"); };
+$("selUndone").onclick = function(){ document.querySelectorAll('#pickerList input[data-quiz]:not(:disabled)').forEach(function(x){ x.checked = true; }); toast("已勾选所有未完成题目"); };
+$("selNone").onclick = function(){ document.querySelectorAll('#pickerList input[type=checkbox]').forEach(function(x){ x.checked = false; }); toast("已清空选择"); };
+$("reloadCatalog").onclick = function(){ loadPicker(); toast("已刷新列表"); };
+
 function loadBalance(){
   api("/api/balance").then(function(r){
     if(r && r.ok && r.total != null) $("bal").textContent = "余额 ¥" + r.total;
@@ -558,6 +619,18 @@ const server = createServer(async (req, res) => {
         const info = (j.balance_infos || [])[0] || {};
         return json(res, 200, { ok: true, total: info.total_balance, currency: info.currency || "CNY" });
       } catch (e) { return json(res, 200, { ok: false, error: e.message }); }
+    }
+    if (req.method === "GET" && u.pathname === "/api/catalog") {
+      let catalog = [];
+      try { catalog = JSON.parse(readFileSync(path.join(HERE, "quiz-catalog.json"), "utf8")); } catch {}
+      return json(res, 200, { courses: catalog.map(c => ({
+        idx: c.idx, course: c.course, cid: c.cid, clz: c.clz, cpi: c.cpi,
+        rows: (c.rows || []).map(r => ({
+          name: r.name, chapter: r.chapter || "", status: r.status || "",
+          chapterId: String(r.chapterId || ""), questionNum: r.questionNum != null ? r.questionNum : null,
+          done: /^已完成/.test(r.status || ""),
+        })),
+      })) });
     }
     if (req.method === "GET" && u.pathname === "/api/records") {
       const all = parseJsonl(path.join(HERE, "done-log.jsonl"));
@@ -615,6 +688,18 @@ const server = createServer(async (req, res) => {
       const mode = String(body.mode || "");
       if (!MODES[mode]) return json(res, 200, { ok: false, error: "未知模式" });
       if (runningInfo()) return json(res, 200, { ok: false, error: "已有任务在运行，先停止或等它结束" });
+      // 选择范围：scope=courses|quizzes|both → 通过环境变量传给 auto-all
+      const extraEnv = {};
+      const scope = String(body.scope || "");
+      if (scope) {
+        const cs = Array.isArray(body.courses) ? [...new Set(body.courses.map(String).filter(Boolean))] : [];
+        const qs = Array.isArray(body.quizzes) ? [...new Set(body.quizzes.map(String).filter(Boolean))] : [];
+        if (scope === "courses" && !cs.length) return json(res, 200, { ok: false, error: "请先勾选要刷的课程" });
+        if (scope === "quizzes" && !qs.length) return json(res, 200, { ok: false, error: "请先勾选要刷的题目" });
+        if (scope === "both" && !cs.length && !qs.length) return json(res, 200, { ok: false, error: "请先勾选课程或题目" });
+        if (scope === "courses" || scope === "both") extraEnv.CX_ONLY_COURSES = cs.join(",");
+        if (scope === "quizzes" || scope === "both") extraEnv.CX_ONLY_QUIZZES = qs.join(",");
+      }
       let bs = await browserState();
       let ready = bs.alive && bs.loggedIn && !bs.loginPage;
       if (!bs.alive) {
@@ -632,7 +717,7 @@ const server = createServer(async (req, res) => {
         }
         return json(res, 200, { ok: false, needLogin: true, browser: bs, error: bs.alive ? "浏览器已打开但还没登录学习通：请在浏览器窗口里登录，然后再点一次按钮" : "浏览器未就绪，请重试" });
       }
-      return json(res, 200, startRun(mode));
+      return json(res, 200, startRun(mode, extraEnv));
     }
     if (req.method === "POST" && u.pathname === "/api/stop") {
       return json(res, 200, stopRun());

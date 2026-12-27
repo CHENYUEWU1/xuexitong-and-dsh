@@ -16,6 +16,12 @@ if (existsSync("done-log.jsonl")) {
 }
 // 手工补录已完成
 
+// 可选：只跑选中的课程（CX_ONLY_COURSES=课程序号,逗号分隔）或选中的题目（CX_ONLY_QUIZZES=chapterId,逗号分隔）
+const onlyCourses = new Set(String(process.env.CX_ONLY_COURSES || "").split(",").map(s => s.trim()).filter(Boolean));
+const onlyQuizzes = new Set(String(process.env.CX_ONLY_QUIZZES || "").split(",").map(s => s.trim()).filter(Boolean));
+const hasFilter = onlyCourses.size > 0 || onlyQuizzes.size > 0;
+if (hasFilter) { logEvent("run_filter", { courses: [...onlyCourses], quizzes: [...onlyQuizzes] }); console.log("FILTER courses=" + [...onlyCourses].join(",") + " quizzes=" + [...onlyQuizzes].join(",")); }
+
 async function listPages() {
   let j;
   try { j = await (await fetch(BASE + "/json/list")).json(); }
@@ -32,7 +38,11 @@ async function singlePageConn() {
 let { pg, c } = await singlePageConn();
 
 for (const course of catalog) {
-  const todo = course.rows.filter(r => !/^已完成/.test(r.status) && !doneSet.has(String(r.chapterId)));
+  let todo = course.rows.filter(r => !/^已完成/.test(r.status) && !doneSet.has(String(r.chapterId)));
+  if (hasFilter) {
+    const cSel = onlyCourses.has(String(course.idx));
+    todo = todo.filter(r => cSel || onlyQuizzes.has(String(r.chapterId)));
+  }
   if (!todo.length) { console.log(`SKIP [${course.idx}] ${course.course.slice(0,20)} no unfinished`); continue; }
   console.log(`=== COURSE [${course.idx}] ${course.course.slice(0,30)} todo=${todo.length}`);
   let enc;
