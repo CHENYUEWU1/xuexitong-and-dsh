@@ -284,7 +284,7 @@ document.querySelectorAll("nav button").forEach(function(b){ b.onclick=function(
   if(b.dataset.tab==="logs") loadEvents();
   if(b.dataset.tab==="issues") loadIssues();
   if(b.dataset.tab==="settings") fillSettings(true);
-}); });
+}; });
 
 function loadState(){
   api("/api/state").then(function(s){
