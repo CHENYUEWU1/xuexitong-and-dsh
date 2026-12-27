@@ -127,6 +127,13 @@ CX_AI_MODEL=deepseek-flash
 - **投票策略**：3 票（前两票一致提前结束）；`qs.length <= 3` 的小测用 5 票保正确率。单题成本千分之一元级，不建议为省钱降票或换更弱模型；旧别名 `deepseek-chat` 目前仍映射到 flash 非思考，但官方已说明以后会弃用。
 - **扫描教训（scan2.mjs 已修）**：统计页默认只显示“已完成”过滤的第 1 页（16 条），必须切到“全部”并点完 `#timePage` 的所有页码，否则会漏掉大量未做测验（曾把 61 题看成只剩 16 题全完成）。
 
+## 5.2 运行日志（排错/改脚本用）
+
+- `lib/runlog.mjs`：统一日志模块。`logEvent(type, fields)` 写 `run-log.jsonl`；`logIssue(stage, err, ctx)` 写 `issues.jsonl`（并打印 `[ISSUE]` 到 stderr）；`saveArtifact(name, content)` 写 `err-artifacts/`。
+- `quiz-one.mjs`：`runOneQuiz()` 外层包了 try/catch，失败时记录当前阶段（navigate/read-quiz/ai-solve/answer/verify/submit/result）、chapterId、courseId、quiz iframe 地址；`VERIFY_FAIL` 时把题目区 HTML 与期望/实际选项写进 `err-artifacts/`。
+- `auto-all.mjs`：每份测验的 `quiz_start / quiz_result` 与 `run_start / run_end` 都进 `run-log.jsonl`；失败时再带 course/name/chapterId 记一条 issue。
+- 汇总查看：`node log-report.mjs`（`--all` 看全部）。日志与 err-artifacts 不进 Git。
+
 ## 6. 隐私
 
 提交前确认不包含 `.env`、`courses.json`、`quiz-catalog.json`、`done-log.jsonl`、`manual-answers.json`、截图、日志、字体缓存或任何账号信息。

@@ -1,10 +1,12 @@
 import { attachTo, humanClick } from "./lib/browser.mjs";
 import { runOneQuiz } from "./quiz-one.mjs";
 import { readFileSync, existsSync, appendFileSync, writeFileSync } from "node:fs";
+import { logEvent, logIssue } from "./lib/runlog.mjs";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const BASE = `http://127.0.0.1:${process.env.CX_CDP_PORT || 9333}`;
 const catalog = JSON.parse(readFileSync("quiz-catalog.json", "utf8"));
+logEvent("run_start", { courses: catalog.length });
 const doneSet = new Set();
 if (existsSync("done-log.jsonl")) {
   for (const line of readFileSync("done-log.jsonl", "utf8").split(/\r?\n/)) {
@@ -62,6 +64,7 @@ for (const course of catalog) {
   } catch (e) {
     if (/ANTISPIDER_OR_LOGIN/.test(e.message)) throw e;
     console.log("  COURSE_SKIP", e.message.slice(0, 200));
+    logIssue("course", e, { courseIdx: course.idx, course: course.course.slice(0, 60) });
     try { c.close(); } catch {}
     const ps2 = await listPages();
     const next = ps2.find(p => /studentstudy/.test(p.url)) || ps2.find(p => /stat2-ans/.test(p.url)) || ps2[0];
@@ -81,6 +84,7 @@ for (const course of catalog) {
       if (res.submitted !== false) doneSet.add(String(qz.chapterId));
     } catch (e) {
       console.log("   ERROR", e.message.slice(0, 200));
+      logIssue("auto-all", e, { courseIdx: course.idx, course: course.course.slice(0, 60), chapterId: String(qz.chapterId), name: qz.name });
       appendFileSync("done-log.jsonl", JSON.stringify({ chapterId: String(qz.chapterId), courseIdx: course.idx, name: qz.name, error: e.message.slice(0, 300), time: new Date().toISOString() }) + "\n");
       if (/ANTISPIDER_OR_LOGIN/.test(e.message)) throw e;
     }
@@ -89,5 +93,6 @@ for (const course of catalog) {
   }
   console.log(`=== COURSE [${course.idx}] done`);
 }
+logEvent("run_end", {});
 console.log("ALL_COURSES_DONE");
 try { c.close(); } catch {}

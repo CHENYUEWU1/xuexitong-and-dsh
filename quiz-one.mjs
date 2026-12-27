@@ -5,6 +5,7 @@ import { solve } from "./lib/ai.mjs";
 import { askText } from "./lib/textai.mjs";
 import { execSync } from "node:child_process";
 import { readFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { logEvent, logIssue, saveArtifact } from "./lib/runlog.mjs";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const WRONG_RATIO = Number(process.env.WRONG_RATIO || 0.08);
@@ -16,7 +17,11 @@ async function connect() {
   return { pg, c: await attachTo(pg) };
 }
 
-export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc = "", doWrong = true }) {
+let stage = "init";
+let quizFrameUrl = "";
+
+async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc = "", doWrong = true }) {
+  stage = "navigate";
   const { pg, c } = await connect();
   const studyUrl = `https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=${chapterId}&courseId=${courseId}&clazzid=${clazzid}&enc=${enc}&mooc2=1&cpi=${cpi}${openc ? "&openc=" + openc : ""}`;
   await c.send("Page.navigate", { url: studyUrl });
@@ -58,6 +63,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
   }
   if (!qf) throw new Error("NO_QUIZ_FRAME");
   console.log("  quiz frame:", qf.id.slice(0, 8));
+  stage = "read-quiz"; quizFrameUrl = qf.url || "";
   await sleep(1500 + rnd(0, 1000));
   const preText = await evalInFrame(c.send, qf.id, `(document.body?document.body.innerText:'').replace(/\s+/g,' ').slice(0,160)`).catch(() => "");
   const hasEditBtn = /修改答案/.test(preText);
@@ -132,6 +138,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
   // 小题多投票，提高单题测验准确率
   process.env.CX_AI_VOTES = qs.length <= 3 ? "5" : "3";
 
+  stage = "ai-solve";
   // AI 作答
   const plan = [];
   for (const q of qs) {
@@ -184,6 +191,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
   }
   console.log("  plan:", plan.map(p => `${p.i}:${p.ans.join("") || "?"}`).join(" "));
 
+  stage = "answer";
   // 点击选项
   const ctx = (await c.send("Page.createIsolatedWorld", { frameId: qf.id, worldName: "q" + Date.now() })).executionContextId;
   const QLIST = `(()=>{const nodes=[...document.querySelectorAll('.questionLi,.singleQuesId,.TiMu')];const seen=new Set();const uniq=[];
@@ -288,6 +296,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
     }
     await sleep(rnd(300, 600));
   }
+  stage = "verify";
   // 校验 + 修正
   let state = await readState();
   let mismatch = [];
@@ -318,7 +327,18 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
       const got = norm((state.find(s => s.i === Number(p.q.i)) || {}).picked || []);
       if (want !== got) mismatch.push({ p, want, got });
     }
-    if (mismatch.length) throw new Error("VERIFY_FAIL " + mismatch.map(m => `${m.p.i}:${m.want}!=${m.got}`).join(" "));
+    if (mismatch.length) {
+      // 把现场留档：题目区 HTML + 期望/实际状态，供后续调试脚本
+      const stamp = `${chapterId}-${Date.now()}`;
+      const html = await evalInFrame(c.send, qf.id, `(document.querySelector('.questionLi,.singleQuesId,.TiMu')||document.body).outerHTML.slice(0,40000)`).catch(() => "");
+      const snap = saveArtifact(`verify-fail-${stamp}.html`, html || "");
+      saveArtifact(`verify-fail-${stamp}.json`, JSON.stringify({
+        chapterId, state,
+        plan: plan.map(p => ({ i: p.i, kind: p.kind, ans: p.ans, q: p.q })),
+        mismatch: mismatch.map(m => ({ i: m.p.i, want: m.want, got: m.got })),
+      }, null, 1));
+      throw new Error("VERIFY_FAIL " + mismatch.map(m => `${m.p.i}:${m.want}!=${m.got}`).join(" ") + (snap ? " snapshot=" + snap : ""));
+    }
   }
   // 文本题校验
   const getTexts = async () => await evalInFrame(c.send, qf.id, `(() => {
@@ -342,6 +362,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
   }
   console.log("  verified", plan.length, "questions");
 
+  stage = "submit";
   // 提交页面
   let subObj = await getObj(`document.querySelector('a.btnSubmit') || null`);
   if (!subObj) {
@@ -370,6 +391,7 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
     }
     if (!confirmFound) await sleep(800);
   }
+  stage = "result";
   // 等结果
   let score = null, snippet = "", submitted = false;
   for (let i = 0; i < 30; i++) {
@@ -389,4 +411,19 @@ export async function runOneQuiz({ chapterId, courseId, clazzid, cpi, enc, openc
   c.close();
   if (score == null) console.log("  RESULT_UNKNOWN", snippet.slice(0, 120));
   return { score, snippet, submitted };
+}
+
+// 统一入口：任何异常都写入 run-log.jsonl / issues.jsonl，并带当前阶段与上下文
+export async function runOneQuiz(args) {
+  const t0 = Date.now();
+  stage = "init"; quizFrameUrl = "";
+  logEvent("quiz_start", { chapterId: String(args.chapterId), courseId: args.courseId });
+  try {
+    const res = await runOneQuizInner(args);
+    logEvent("quiz_result", { chapterId: String(args.chapterId), score: res.score, submitted: res.submitted, already: !!res.already, ms: Date.now() - t0 });
+    return res;
+  } catch (e) {
+    logIssue("quiz:" + stage, e, { chapterId: String(args.chapterId), courseId: args.courseId, clazzid: args.clazzid, quizUrl: quizFrameUrl });
+    throw e;
+  }
 }

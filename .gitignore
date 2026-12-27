@@ -42,3 +42,8 @@ cookies*.txt
 # AI 用量与答案缓存（运行时生成）
 ai-cache.json
 ai-usage.jsonl
+
+# 运行日志 / 报错现场（运行时生成）
+run-log.jsonl
+issues.jsonl
+err-artifacts/

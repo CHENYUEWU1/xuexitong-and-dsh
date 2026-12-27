@@ -12,7 +12,8 @@
     "solve": "node auto-all.mjs",
     "prepare-font": "python build-fast-ref.py",
     "brush": "node brush.mjs",
-    "cost": "node cost-report.mjs"
+    "cost": "node cost-report.mjs",
+    "logs": "node log-report.mjs"
   },
   "keywords": [
     "chaoxing",

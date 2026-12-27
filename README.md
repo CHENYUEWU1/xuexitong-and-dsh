@@ -216,6 +216,15 @@ confirmed dialog frame 0
 - `ERROR VERIFY_FAIL`：有一道题选项结构异常，脚本不会强行提交
 - `ERROR ANTISPIDER_OR_LOGIN`：登录失效或出验证码，需要人工处理
 
+## 运行日志与报错排查
+
+- `run-log.jsonl`：事件流（`run_start` / `quiz_start` / `quiz_result` / `run_end` / `issue`），每行一个 JSON。
+- `issues.jsonl`：只记报错，含 `stage`（navigate / read-quiz / ai-solve / answer / verify / submit / result）、`code`、`message`、`stack`，以及 `course` / `name` / `chapterId` / `quizUrl` 上下文。
+- `err-artifacts/`：`VERIFY_FAIL` 时自动保存题目区 HTML 与期望/实际选项状态（`verify-fail-<章节>-<时间>.html/.json`），用于复现页面结构问题。
+- 查看汇总：`node log-report.mjs`（按错误类型分组 + 最近 10 条；`--all` 查看全部）。
+- 以上文件都在 `.gitignore` 中，不会上传 GitHub。
+- 常见错误码：`VERIFY_FAIL` 点选后校验不通过（选项结构异常/没点中）；`TEXT_VERIFY_FAIL` 填空/简答没写进去；`ANTISPIDER_OR_LOGIN` 登录失效或验证码，需要人工处理；`NO_QUIZ_FRAME` 找不到测验 iframe。
+
 ## 常见问题
 
 **浏览器打不开或脚本说找不到页面**  
