@@ -145,6 +145,7 @@ CX_AI_MODEL=deepseek-flash
 - `dashboard.mjs`：无依赖 Node HTTP 控制台（默认 http://127.0.0.1:8790，`DASH_PORT` 可改）。接口：`/api/state`、`/api/cost`、`/api/balance`、`/api/records`、`/api/events`、`/api/issues`、`/api/runs`、`/api/runlog`、`/api/config`、`/api/run`、`/api/stop`。网页可设置模型/票数/错题比例/端口/API Key，启动/停止 brush|scan|auto-all|fetch，看日志、报错、token 成本与运行记录；页头带 DeepSeek 余额。网页启动的任务日志在 `runs/`，状态在 `dash-run.json`。
 - `install.ps1` + `一键安装.bat`：检查 Node/Python、pip 安装依赖、生成 fast-ref、创建 .env、可写 API Key。
 - `start-panel.bat`：启动控制台并自动开浏览器。
+- 刷新目录（v2.3.5）：`refresh.mjs` = fetch-courses → scan2（不做题），控制台 mode=refresh 调用；修复「读取课程后选题列表还是旧的」：选题列表来自 quiz-catalog.json，必须扫一次才会变。
 - 选题刷题（v2.3.4）：控制台「选题刷题」标签（`/api/catalog`）按课程/题目多选；按钮分别调用 `POST /api/run {mode:"auto-all",scope:"courses|quizzes|both",courses:[idx],quizzes:[chapterId]}`，服务端转成 `CX_ONLY_COURSES` / `CX_ONLY_QUIZZES` 环境变量；`auto-all.mjs` 的 todo 过滤改为「已完成或 doneSet 跳过 → 若有过滤器则只保留选中课程的所有行 + 选中 chapterId 的行」。已完成题目在列表里 disabled。
 - 浏览器管理（v2.3.3）：`/api/browser`、`/api/browser/open`；`/api/run` 前自动检查 CDP 端口 → 没开就自动启动 Edge（`CX_BROWSER_PATH`/`CX_PROFILE_DIR` 可配，默认 kept-edge）并打开学习通 → 未登录返回 `needLogin` 提示（不保存密码，需窗口内手动登录）；run 日志出现 LOGIN_EXPIRED/ANTISPIDER/NO_CHAOXING_COOKIES 时控制台顶部提示重新登录。
 - 安全：默认只监听 127.0.0.1；`DASH_HOST=0.0.0.0` 才会对局域网开放（不建议暴露公网）。

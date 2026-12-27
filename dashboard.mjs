@@ -12,7 +12,7 @@ const PORT = Number(process.env.DASH_PORT || 8790);
 const HOST = process.env.DASH_HOST || "127.0.0.1";
 const ENV_FILE = path.join(HERE, ".env");
 const RUNS_DIR = path.join(HERE, "runs");
-const MODES = { brush: "brush.mjs", "auto-all": "auto-all.mjs", scan: "scan2.mjs", fetch: "fetch-courses.mjs" };
+const MODES = { brush: "brush.mjs", "auto-all": "auto-all.mjs", scan: "scan2.mjs", fetch: "fetch-courses.mjs", refresh: "refresh.mjs" };
 const CONFIG_KEYS = {
   CX_AI_MODEL: v => /^[A-Za-z0-9._:\/-]{1,60}$/.test(v),
   WRONG_RATIO: v => v === "" || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 0.5),
@@ -327,6 +327,7 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
     <button class="btn" data-mode="scan">重新扫描 (scan2)</button>
     <button class="btn" data-mode="auto-all">只做题 (auto-all)</button>
     <button class="btn" data-mode="fetch">读取课程 (fetch)</button>
+    <button class="btn" data-mode="refresh">读取课程 + 扫描</button>
     <button class="btn danger" id="stopBtn">停止当前任务</button>
     <button class="btn" id="openBrowserBtn">打开浏览器 / 登录</button>
   </div>
@@ -345,9 +346,10 @@ th{color:var(--dim);font-weight:500}tr:hover td{background:#1b2230}
     <button class="btn" id="selUndone">全选未完成</button>
     <button class="btn" id="selNone">清空选择</button>
     <button class="btn" id="reloadCatalog">刷新列表</button>
+    <button class="btn" id="reloadAll">刷新课程并扫描</button>
     <span id="pickMeta" class="muted"></span>
   </div>
-  <div class="hint" style="margin-bottom:10px">列表来自当前 quiz-catalog.json（先在「控制台」点「读取课程」→「重新扫描」可刷新）。<br>
+  <div class="hint" style="margin-bottom:10px">列表来自当前 quiz-catalog.json。列表不全/课程变了 → 点上方「刷新课程并扫描」（= 读取当前账号全部课程 → 重新扫描全部章节测验），完成后再点「刷新列表」。<br>
   · <b>刷选中的课</b>：勾选课程标题前的框 → 做整门课所有未完成题目。<br>
   · <b>刷选中的题</b>：勾选具体题目（可多选）→ 只做这些章节测验。<br>
   · <b>一起刷</b>：把勾选的课和勾选的题合并一起做。<br>
@@ -585,6 +587,13 @@ $("runSelBoth").onclick = function(){ runSelected("both"); };
 $("selUndone").onclick = function(){ document.querySelectorAll('#pickerList input[data-quiz]:not(:disabled)').forEach(function(x){ x.checked = true; }); toast("已勾选所有未完成题目"); };
 $("selNone").onclick = function(){ document.querySelectorAll('#pickerList input[type=checkbox]').forEach(function(x){ x.checked = false; }); toast("已清空选择"); };
 $("reloadCatalog").onclick = function(){ loadPicker(); toast("已刷新列表"); };
+$("reloadAll").onclick = function(){
+  if(!confirm("读取当前账号的全部课程并重新扫描章节测验（不做题）？")) return;
+  api("/api/run", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ mode:"refresh" }) }).then(function(r){
+    if(r.ok){ toast("已开始刷新课程+扫描，完成后点「刷新列表」"); loadState(); setTimeout(loadRunLog, 800); }
+    else toast(r.error || "启动失败");
+  });
+};
 
 function loadBalance(){
   api("/api/balance").then(function(r){

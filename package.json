@@ -1,6 +1,6 @@
 {
   "name": "xuexitong-dsh",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "description": "学习通全科目章节测验/测一测/单元测验自动答题（CDP + 字体解密 + DeepSeek + SymPy），不刷视频",
   "type": "module",
   "engines": {
@@ -15,7 +15,8 @@
     "cost": "node cost-report.mjs",
     "logs": "node log-report.mjs",
     "panel": "node dashboard.mjs",
-    "install": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1"
+    "install": "powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1",
+    "refresh": "node refresh.mjs"
   },
   "keywords": [
     "chaoxing",
