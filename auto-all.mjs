@@ -11,7 +11,7 @@ const doneSet = new Set();
 if (existsSync("done-log.jsonl")) {
   for (const line of readFileSync("done-log.jsonl", "utf8").split(/\r?\n/)) {
     if (!line.trim()) continue;
-    try { const j = JSON.parse(line); if (j.chapterId && !j.error) doneSet.add(String(j.chapterId)); } catch {}
+    try { const j = JSON.parse(line); if (j.chapterId && !j.error && j.submitted !== false) doneSet.add(String(j.chapterId)); } catch {}
   }
 }
 // 手工补录已完成
@@ -80,7 +80,7 @@ for (const course of catalog) {
     try {
       const res = await runOneQuiz({ chapterId: String(qz.chapterId), courseId: course.cid, clazzid: course.clz, cpi: course.cpi, enc });
       console.log(`   => score=${res.score}`);
-      appendFileSync("done-log.jsonl", JSON.stringify({ chapterId: String(qz.chapterId), courseIdx: course.idx, name: qz.name, score: res.score, time: new Date().toISOString() }) + "\n");
+      appendFileSync("done-log.jsonl", JSON.stringify({ chapterId: String(qz.chapterId), courseIdx: course.idx, name: qz.name, score: res.score, submitted: res.submitted !== false, time: new Date().toISOString() }) + "\n");
       if (res.submitted !== false) doneSet.add(String(qz.chapterId));
     } catch (e) {
       console.log("   ERROR", e.message.slice(0, 200));

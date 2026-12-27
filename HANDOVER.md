@@ -88,6 +88,12 @@ math-answer.py      数学公式 LaTeX -> SymPy 判定
 多空填空题的编辑器初始 `.textDIV` 是 `display:none`，直接找 iframe 会没有坐标。
 先点该空对应的 `.blankItemInp` 占位区，再点显示的 iframe，Ctrl+A → Delete → `Input.insertText`。
 
+### 排序题 / 连线题（下拉框）
+- 题干含【排序题】：选项在 `.sortQuesOption li`，答案要填到 `.sortQuesSelect select`（chosen 下拉框）里；排序输入保存原顺序，不能按字母表 sort。
+- 题干含【连线题】：第一组在 `.firstUlList li`、第二组在 `.secondUlList li`，按第一组顺序把对应字母填进 `.thirdUlList/lineOption select`。
+- 这两类页面的「提交」按钮在 iframe 很下方（y 可到 3000+），直接按坐标点会落空；quiz-one 现在先 `scrollIntoView` 提交按钮再点。
+- 排序题 AI 可能把顺序排错（三步上篮步骤 得了 0 分，已提交且页面没有重做入口）。
+
 ### 数学题
 - 图片 `img.ant-latex-moudle` / `img[data]` 的 data 是 URL 编码的 JSON 字符串，解码后是 LaTeX
 - `math-answer.py` 用 SymPy 验算；常见坑：`sec^{2}` 缺反斜杠、`ln a` 无空格、条件 `(a>0,a≠1)` 等
@@ -125,7 +131,7 @@ CX_AI_MODEL=deepseek-flash
 - **实测单价**：一道 4 选项单选题、3 票自洽（前两票一致提前结束）= 2 次调用，622 输入（128 命中缓存）+ 43 输出，约 ¥0.0014（高峰）/ ¥0.0007（低峰）。全量几十份测验通常不到 1 元。
 - **省钱机制**：`lib/ai.mjs` 先查本地题库 `CX_API` → 再查 `ai-cache.json`（多票一致通过的答案才缓存，重复题零成本）→ 最后才调 API；每次调用写 `ai-usage.jsonl`（prompt/cached/miss/out/reasoning）。两者都在 `.gitignore` 里。
 - **投票策略**：3 票（前两票一致提前结束）；`qs.length <= 3` 的小测用 5 票保正确率。单题成本千分之一元级，不建议为省钱降票或换更弱模型；旧别名 `deepseek-chat` 目前仍映射到 flash 非思考，但官方已说明以后会弃用。
-- **扫描教训（scan2.mjs 已修）**：统计页默认只显示“已完成”过滤的第 1 页（16 条），必须切到“全部”并点完 `#timePage` 的所有页码，否则会漏掉大量未做测验（曾把 61 题看成只剩 16 题全完成）。
+- **扫描教训（scan2.mjs 已改为数据接口）**：统计页默认只渲染「已完成」第 1 页（16 条），DOM 点分页/筛选在后台标签页会被节流、时灵时不灵。现在 scan2 直接通过 CDP 取浏览器 cookie，在 Node 侧请求 `https://stat2-ans.chaoxing.com/stat2/chapter-exam/s/tests/data?...&page=N&pageSize=50&status=0`（pageSize 上限 50，按 totalPage 翻页），拿到全部章节测验与真实状态。曾因此把 61 题看成只剩 16 题全完成。
 
 ## 5.2 运行日志（排错/改脚本用）
 

@@ -135,6 +135,25 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
     return uniq.map(q => [...q.querySelectorAll('iframe')].filter(f=>{try{const d=f.contentDocument;return d&&d.body&&(d.body.isContentEditable||d.designMode==='on')}catch(e){return false}}).length);
   })()`).catch(() => []);
 
+  // 排序题 / 连线题：不是点选项，而是下拉框（chosen-select）
+  const specialInfo = await evalInFrame(c.send, qf.id, `(() => {
+    const nodes=[...document.querySelectorAll('.questionLi,.singleQuesId,.TiMu')];const seen=new Set();const uniq=[];
+    for(const n of nodes){const s=n.querySelector('.mark_name,.Zy_TItle .qtContent,h3')||n;const k=(s.innerText||'').trim().slice(0,60);if(!k||seen.has(k))continue;seen.add(k);uniq.push(n);}
+    return uniq.map(q => {
+      if (q.querySelector('.newSort')) {
+        const items=[...q.querySelectorAll('.sortQuesOption li')].map(li=>({k:((li.querySelector('i.fl')||{}).innerText||'').replace(/[^A-Za-z]/g,'').toUpperCase(), text:(li.innerText||'').replace(/\\s+/g,' ').trim()}));
+        return {type:'sort', items, count:q.querySelectorAll('.sortQuesSelect select').length};
+      }
+      if (q.querySelector('.matching')) {
+        const g = sel => [...q.querySelectorAll(sel + ' li')].filter(li=>li.querySelector('i.fl')).map(li=>({n:((li.querySelector('i.fl')||{}).innerText||'').trim(), text:(li.innerText||'').replace(/\\s+/g,' ').trim()}));
+        const first=g('.firstUlList').map(x=>({n:x.n.replace(/[^0-9]/g,''), text:x.text}));
+        const second=g('.secondUlList').map(x=>({k:x.n.replace(/[^A-Za-z]/g,'').toUpperCase(), text:x.text}));
+        return {type:'match', first, second, count:q.querySelectorAll('.thirdUlList select, .lineOption select').length};
+      }
+      return null;
+    });
+  })()`).catch(() => []);
+
   // 小题多投票，提高单题测验准确率
   if (!process.env.CX_AI_VOTES) process.env.CX_AI_VOTES = qs.length <= 3 ? "5" : "3";
 
@@ -143,7 +162,7 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
   const plan = [];
   for (const q of qs) {
     const st = q.stem || "";
-    const kind = /多选/.test(st) ? "multi" : /判断/.test(st) ? "judge" : /填空题/.test(st) ? "fill" : /简答|论述|名词解释/.test(st) ? "short" : "single";
+    const kind = /排序/.test(st) ? "sort" : /连线/.test(st) ? "match" : /多选/.test(st) ? "multi" : /判断/.test(st) ? "judge" : /填空题/.test(st) ? "fill" : /简答|论述|名词解释/.test(st) ? "short" : "single";
     if (manualAns[q.i]) {
       plan.push({ i: q.i, kind, ans: [String(manualAns[q.i]).toUpperCase()], conf: 100, from: "MathManual", votes: ["manual"], q });
       continue;
@@ -159,6 +178,18 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
       if (kind === "fill") { while (ans.length < nb) ans.push(""); ans = ans.slice(0, nb); }
       console.log(`  题${q.i} ${kind} -> ${JSON.stringify(ans)}`);
       plan.push({ i: q.i, kind, ans, conf: 100, from: "AI-text", q });
+      continue;
+    }
+    if (kind === "sort" || kind === "match") {
+      const info = specialInfo[q.i - 1] || {};
+      const items = kind === "sort" ? (info.items || []) : (info.second || []);
+      let prompt = st;
+      if (kind === "sort") prompt += "\n请把上面的选项按正确步骤顺序排列。";
+      else prompt += "\n第一组数据：\n" + (info.first || []).map(x => (x.n ? x.n + "、" : "") + x.text).join("\n") + "\n请按第一组数据的顺序给出每个对应的第二组数据字母。";
+      const r = await solve(prompt, items, false, kind);
+      const ans = (r.answer || "").split("");
+      console.log(`  题${q.i} ${kind} -> ${ans.join("") || "?"}`);
+      plan.push({ i: q.i, kind, ans, conf: r.conf, from: r.from, votes: r.votes, q });
       continue;
     }
     const r = await solve(st, q.opts, kind === "multi", kind);
@@ -275,6 +306,26 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
       await fillTextQuestion(qi, p.ans);
       continue;
     }
+    if (p.kind === "sort" || p.kind === "match") {
+      const want = p.ans.join("");
+      let okd = false;
+      for (let attempt = 0; attempt < 3 && !okd; attempt++) {
+        await evalInFrame(c.send, qf.id, `(() => {
+          const u=${QLIST}; const q=u[${qi}]; if(!q) return 'NO_Q';
+          const sels=[...q.querySelectorAll('select.dept_select')];
+          const order=${JSON.stringify(p.ans)};
+          if (sels.length < order.length) return 'SELECT_COUNT ' + sels.length;
+          for (let i=0;i<order.length;i++) { const s=sels[i]; s.value=order[i]; s.dispatchEvent(new Event('change',{bubbles:true})); }
+          return 'ok';
+        })()`).catch(() => "");
+        await sleep(500);
+        const got = await evalInFrame(c.send, qf.id, `(() => { const u=${QLIST}; const q=u[${qi}]; return q ? [...q.querySelectorAll('select.dept_select')].map(s=>String(s.value||'').toUpperCase()).join('') : ''; })()`).catch(() => "");
+        if (got === want) okd = true;
+      }
+      if (!okd) throw new Error("SELECT_VERIFY_FAIL Q" + p.i + " want=" + want);
+      console.log(`  题${p.i} ${p.kind} 下拉框 -> ${want}`);
+      continue;
+    }
     if (!p.ans.length) continue;
     await c.send("Runtime.evaluate", { expression: `(()=>{const u=${QLIST};const q=u[${qi}];if(q)q.scrollIntoView({block:'center'});return 1})()`, contextId: ctx }).catch(() => {});
     await sleep(rnd(700, 1300));
@@ -301,7 +352,7 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
   let state = await readState();
   let mismatch = [];
   for (const p of plan) {
-    if (p.kind === "fill" || p.kind === "short" || !p.ans.length) continue;
+    if (p.kind === "fill" || p.kind === "short" || p.kind === "sort" || p.kind === "match" || !p.ans.length) continue;
     const want = norm(p.ans);
     const got = norm((state.find(s => s.i === Number(p.q.i)) || {}).picked || []);
     if (want !== got) mismatch.push({ p, want, got });
@@ -363,6 +414,9 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
   console.log("  verified", plan.length, "questions");
 
   stage = "submit";
+  // 先把提交按钮滚进视口（排序/连线题页面很长，按钮常在屏幕外，直接点会落空）
+  await evalInFrame(c.send, qf.id, `(() => { const b = document.querySelector('a.btnSubmit') || [...document.querySelectorAll('a,button,div,span')].filter(x=>x.offsetParent!==null&&/^\\s*提交\\s*$/.test(x.innerText||'')).pop(); if (b) b.scrollIntoView({ block: "center" }); return !!b; })()`).catch(() => {});
+  await sleep(900);
   // 提交页面
   let subObj = await getObj(`document.querySelector('a.btnSubmit') || null`);
   if (!subObj) {
