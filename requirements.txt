@@ -1,0 +1,5 @@
+fonttools
+pillow
+numpy
+sympy
+antlr4-python3-runtime==4.11
