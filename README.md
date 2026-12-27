@@ -175,6 +175,27 @@ node run-list.mjs '["章节ID1"]'
 
 格式可参考 `manual-answers.example.json`。`manual-answers.json` 已被 `.gitignore` 忽略。
 
+## 网页控制台（统计窗口 + 控制窗口）
+
+脱离 DSH 后也能用：在项目目录运行 `node dashboard.mjs`（或双击 `start-panel.bat`），浏览器打开 <http://127.0.0.1:8790>。
+
+- **控制台**：运行状态、当前目录的课程/测验完成进度、一键刷题 / 重新扫描 / 只做题 / 读取课程 / 停止，实时运行日志
+- **运行记录**：`done-log.jsonl` 的分数、报错与筛选
+- **成本统计**：调用次数、输入/缓存命中/输出/推理 tokens、按模型估算的 ¥ 花费；页头显示 DeepSeek 余额
+- **日志**：`run-log.jsonl` 事件流（可按事件类型筛选）
+- **报错**：`issues.jsonl` 分组 + 最近报错（含阶段、章节、题名）
+- **设置**：模型、`WRONG_RATIO`、`CX_AI_VOTES`、`CX_CDP_PORT`、`CX_REDO`、`CX_API`、API Key → 写入 `.env`（下次启动生效，先备份为 `.env.bak`）
+
+控制台默认只监听 `127.0.0.1`，可用环境变量 `DASH_PORT` / `DASH_HOST` 修改。网页里启动的任务日志保存在 `runs/`，运行状态记录在 `dash-run.json`（都在 .gitignore 中）。
+
+## 一键安装（Windows）
+
+下载仓库（或 Releases 里的 zip）解压后：
+
+1. 双击 `一键安装.bat`（即 `install.ps1`）：检查 Node ≥ 22 / Python ≥ 3.10、`pip install -r requirements.txt`、生成 `fast-ref/` 字形缓存、创建 `.env`，可直接粘贴 API Key
+2. 按脚本提示，用独立配置目录启动 Edge 并手动登录学习通
+3. 双击 `start-panel.bat` 打开控制台 <http://127.0.0.1:8790>
+
 ## 多账号 / 多窗口（重要）
 
 **每个账号或每个窗口用一份独立目录、独立端口。**

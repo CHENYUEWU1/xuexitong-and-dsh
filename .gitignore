@@ -47,3 +47,8 @@ ai-usage.jsonl
 run-log.jsonl
 issues.jsonl
 err-artifacts/
+
+# 控制台运行数据
+runs/
+dash-run.json
+.env.bak

@@ -136,7 +136,7 @@ async function runOneQuizInner({ chapterId, courseId, clazzid, cpi, enc, openc =
   })()`).catch(() => []);
 
   // 小题多投票，提高单题测验准确率
-  process.env.CX_AI_VOTES = qs.length <= 3 ? "5" : "3";
+  if (!process.env.CX_AI_VOTES) process.env.CX_AI_VOTES = qs.length <= 3 ? "5" : "3";
 
   stage = "ai-solve";
   // AI 作答

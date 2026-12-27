@@ -134,6 +134,13 @@ CX_AI_MODEL=deepseek-flash
 - `auto-all.mjs`：每份测验的 `quiz_start / quiz_result` 与 `run_start / run_end` 都进 `run-log.jsonl`；失败时再带 course/name/chapterId 记一条 issue。
 - 汇总查看：`node log-report.mjs`（`--all` 看全部）。日志与 err-artifacts 不进 Git。
 
+## 5.3 网页控制台 + 一键安装
+
+- `dashboard.mjs`：无依赖 Node HTTP 控制台（默认 http://127.0.0.1:8790，`DASH_PORT` 可改）。接口：`/api/state`、`/api/cost`、`/api/balance`、`/api/records`、`/api/events`、`/api/issues`、`/api/runs`、`/api/runlog`、`/api/config`、`/api/run`、`/api/stop`。网页可设置模型/票数/错题比例/端口/API Key，启动/停止 brush|scan|auto-all|fetch，看日志、报错、token 成本与运行记录；页头带 DeepSeek 余额。网页启动的任务日志在 `runs/`，状态在 `dash-run.json`。
+- `install.ps1` + `一键安装.bat`：检查 Node/Python、pip 安装依赖、生成 fast-ref、创建 .env、可写 API Key。
+- `start-panel.bat`：启动控制台并自动开浏览器。
+- 安全：默认只监听 127.0.0.1；`DASH_HOST=0.0.0.0` 才会对局域网开放（不建议暴露公网）。
+
 ## 6. 隐私
 
 提交前确认不包含 `.env`、`courses.json`、`quiz-catalog.json`、`done-log.jsonl`、`manual-answers.json`、截图、日志、字体缓存或任何账号信息。
