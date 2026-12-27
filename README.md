@@ -144,6 +144,7 @@ node run-list.mjs '["章节ID1","章节ID2"]'
 - `lib/ai.mjs` 的取值顺序：本地题库（`CX_API`）→ `ai-cache.json`（多票一致通过的答案缓存，重复题零成本）→ DeepSeek API。每次调用都会在 `ai-usage.jsonl` 记录输入/缓存命中/输出/推理 token，可自行核算花费。
 - 选择题默认多票自洽：3 票（前两票一致时提前结束），≤3 题的小测 5 票保正确率。实测一道 4 选项单选题约 2 次调用、约 ¥0.0014（高峰）/ ¥0.0007（低峰）；单题成本只有千分之一元级，不建议为了省钱降票或换更弱的模型。
 - `ai-cache.json`、`ai-usage.jsonl` 已在 `.gitignore` 中，属于本地运行数据。
+- 查看累计用量与估算花费：`node cost-report.mjs`（读取 `ai-usage.jsonl`，按官方价目和高峰/低峰时段估算）。
 
 ## 重做待批阅测验
 
